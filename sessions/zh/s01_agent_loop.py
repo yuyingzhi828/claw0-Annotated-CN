@@ -13,7 +13,8 @@ Section 01: Agent 循环
     python zh/s01_agent_loop.py
 
 需要在 .env 中配置:
-    ANTHROPIC_API_KEY=sk-ant-xxxxx
+    MODEL_API_KEY=sk-xxxxx
+    MODEL_BASE_URL=https://api.deepseek.com
     MODEL_ID=claude-sonnet-4-20250514
 """
 
@@ -25,7 +26,8 @@ import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
-from anthropic import Anthropic
+#from anthropic import Anthropic
+from openai import OpenAI  
 
 # ---------------------------------------------------------------------------
 # 配置
@@ -33,11 +35,19 @@ from anthropic import Anthropic
 
 load_dotenv(Path(__file__).resolve().parent.parent.parent / ".env", override=True)
 
+
 MODEL_ID = os.getenv("MODEL_ID", "claude-sonnet-4-20250514")
-client = Anthropic(
-    api_key=os.getenv("ANTHROPIC_API_KEY"),
-    base_url=os.getenv("ANTHROPIC_BASE_URL") or None,
+#client = Anthropic(
+#   api_key=os.getenv("ANTHROPIC_API_KEY"),
+#   base_url=os.getenv("ANTHROPIC_BASE_URL") or None,
+#)
+
+client = OpenAI(
+    api_key=os.getenv("MODEL_API_KEY") or os.getenv("ANTHROPIC_API_KEY"),
+    base_url=os.getenv("MODEL_BASE_URL") or os.getenv("ANTHROPIC_BASE_URL") or None,
 )
+
+
 
 SYSTEM_PROMPT = "You are a helpful AI assistant. Answer questions directly."
 
@@ -109,12 +119,16 @@ def agent_loop() -> None:
             "content": user_input,
         })
 
+        
+        # 假设你的 messages 里已经装了用户的对话，我们要保证第一条永远是 system
+        if not any(m.get("role") == "system" for m in messages):
+            messages.insert(0, {"role": "system", "content": SYSTEM_PROMPT})
+
         # --- 调用 LLM ---
         try:
-            response = client.messages.create(
+            response = client.chat.completions.create(
                 model=MODEL_ID,
                 max_tokens=8096,
-                system=SYSTEM_PROMPT,
                 messages=messages,
             )
         except Exception as exc:
@@ -123,39 +137,36 @@ def agent_loop() -> None:
             continue
 
         # --- 检查 stop_reason ---
-        if response.stop_reason == "end_turn":
-            assistant_text = ""
-            for block in response.content:
-                if hasattr(block, "text"):
-                    assistant_text += block.text
-
-            print_assistant(assistant_text)
-
-            messages.append({
-                "role": "assistant",
-                "content": response.content,
-            })
-
-        elif response.stop_reason == "tool_use":
-            print_info("[stop_reason=tool_use] 本节没有可用工具.")
-            print_info("参见 s02_tool_use.py 了解工具支持.")
-            messages.append({
-                "role": "assistant",
-                "content": response.content,
-            })
-
+        finish_reason = response.choices[0].finish_reason
+        if finish_reason in (None, "stop"):
+            stop_reason = "end_turn"
+        elif finish_reason == "length":
+            stop_reason = "max_tokens"
+        elif finish_reason == "tool_calls":
+            stop_reason = "tool_use"
         else:
-            print_info(f"[stop_reason={response.stop_reason}]")
-            assistant_text = ""
-            for block in response.content:
-                if hasattr(block, "text"):
-                    assistant_text += block.text
+            stop_reason = str(finish_reason)
+
+        assistant_message = response.choices[0].message
+        assistant_text = (assistant_message.content or "").strip()
+
+        if stop_reason == "end_turn":
             if assistant_text:
                 print_assistant(assistant_text)
-            messages.append({
-                "role": "assistant",
-                "content": response.content,
-            })
+            messages.append({"role": "assistant", "content": assistant_text})
+
+        elif stop_reason == "tool_use":
+            print_info("[stop_reason=tool_use] 本节没有可用工具.")
+            print_info("参见 s02_tool_use.py 了解工具支持.")
+            if assistant_text:
+                print_assistant(assistant_text)
+            messages.append({"role": "assistant", "content": assistant_text})
+
+        else:
+            print_info(f"[stop_reason={stop_reason}]")
+            if assistant_text:
+                print_assistant(assistant_text)
+            messages.append({"role": "assistant", "content": assistant_text})
 
 
 # ---------------------------------------------------------------------------
@@ -163,9 +174,9 @@ def agent_loop() -> None:
 # ---------------------------------------------------------------------------
 
 def main() -> None:
-    if not os.getenv("ANTHROPIC_API_KEY"):
-        print(f"{YELLOW}Error: ANTHROPIC_API_KEY 未设置.{RESET}")
-        print(f"{DIM}将 .env.example 复制为 .env 并填入你的 key.{RESET}")
+    if not (os.getenv("MODEL_API_KEY") or os.getenv("ANTHROPIC_API_KEY")):
+        print(f"{YELLOW}Error: MODEL_API_KEY 或 ANTHROPIC_API_KEY 未设置.{RESET}")
+        print(f"{DIM}将 .env.example 复制为 .env 并填入你的 key 和 base_url.{RESET}")
         sys.exit(1)
 
     agent_loop()
