@@ -103,7 +103,7 @@ def agent_loop() -> None:
 
 ```sh
 # .env に API キーを設定
-echo 'ANTHROPIC_API_KEY=sk-ant-xxxxx' > .env
+echo 'MODEL_API_KEY=sk-ant-xxxxx' > .env
 echo 'MODEL_ID=claude-sonnet-4-20250514' >> .env
 
 # エージェントを起動
